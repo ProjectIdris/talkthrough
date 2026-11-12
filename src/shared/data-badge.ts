@@ -13,6 +13,12 @@ export type DataBadgeInput = {
   /** The engines that hear the recording, in the order they are tried (the ids the speech service reports). */
   hearing: readonly string[];
   voice: VoiceKind;
+  /** The route that writes the richer version when it is asked for: it gets the screenshot and the question too. */
+  detailRoute?: Route | '' | undefined;
+  /** The address of a backend that is handed the question and the screenshot (a remote one is named; one on this PC is not). */
+  backendUrl?: string | undefined;
+  /** The address the OpenAI route is sent to when it is not OpenAI's own. */
+  openaiBaseUrl?: string | undefined;
 };
 
 export type DataBadge = {
@@ -29,6 +35,28 @@ export type DataBadge = {
 /** The provider each route sends the screenshot and the question to; the local route sends them nowhere. */
 const PROVIDERS: Record<Route, string | null> = { local: null, claude: 'Claude', codex: 'Codex', openai: 'OpenAI' };
 
+/** The host of an address, or undefined when it does not parse. */
+export function hostOf(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  try {
+    const host = new URL(url).hostname.replace(/^\[|\]$/g, '');
+    return host || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether a host is this PC. */
+function isThisPc(host: string): boolean {
+  return host === 'localhost' || host.endsWith('.localhost') || host === '::1' || /^127(\.\d{1,3}){3}$/.test(host);
+}
+
+/** The OpenAI route's name: OpenAI only when it goes to OpenAI's own host, otherwise the host that really gets the data. */
+function providerName(route: Route, openaiHost: string | undefined): string | null {
+  if (route === 'openai' && openaiHost !== undefined && openaiHost !== 'api.openai.com') return `OpenAI-compatible (${openaiHost})`;
+  return PROVIDERS[route];
+}
+
 const HEARING: Record<string, string> = {
   'local-speech-server': 'speech server',
   'whisper-cpp': 'local whisper (this PC)',
@@ -38,8 +66,18 @@ const HEARING: Record<string, string> = {
 export function dataBadge(input: DataBadgeInput): DataBadge {
   const routes: Route[] = [input.model];
   if (input.laterRoute && input.laterRoute !== input.model) routes.push(input.laterRoute);
-  const providers = [...new Set(routes.map((r) => PROVIDERS[r]).filter((p): p is string => p !== null))];
-  const question = providers.length === 0 ? 'stays on this PC' : providers.join(' and ');
+  const openaiHost = hostOf(input.openaiBaseUrl);
+  const providers = [...new Set(routes.map((r) => providerName(r, openaiHost)).filter((p): p is string => p !== null))];
+  // The richer version and a backend get the same screenshot and question when they are used, so they are named too (a provider already named is not said twice).
+  const detail = input.detailRoute ? providerName(input.detailRoute, openaiHost) : null;
+  const backendHost = hostOf(input.backendUrl);
+  const extras = [
+    ...(detail !== null && !providers.includes(detail) ? [`detail: ${detail}`] : []),
+    ...(backendHost !== undefined && !isThisPc(backendHost) ? [`handoff: ${backendHost}`] : []),
+  ];
+  // A local answer that can still go elsewhere says only that the answer is local: never that the question stays here.
+  const head = providers.length === 0 ? (extras.length === 0 ? 'stays on this PC' : 'answer on this PC') : providers.join(' and ');
+  const question = [head, ...extras].join(', ');
   // the first engine hears the recording; the others only take over when it fails
   const first = input.hearing[0];
   const recording = first === undefined ? null : HEARING[first] ?? 'speech server';

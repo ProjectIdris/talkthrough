@@ -12,7 +12,7 @@ import { HudState } from '../src/overlay/hud.ts';
 function badgeFor(raw: Record<string, unknown>, hearing: string[] = ['windows-speech'], voice: VoiceKind = 'system') {
   const s = settingsFromRaw(raw);
   const plan = stepPlan(s);
-  return dataBadge({ model: plan.first.route, laterRoute: plan.later?.route, hearing, voice });
+  return dataBadge({ model: plan.first.route, laterRoute: plan.later?.route, hearing, voice, detailRoute: s.detailRoute, backendUrl: s.backendUrl, openaiBaseUrl: s.openaiBaseUrl });
 }
 
 test('the screenshot and the question: "stays on this PC" for the local model, the provider for the others', () => {
@@ -85,4 +85,39 @@ test('the overlay shows the badge only with the listening cue, and any other sta
   hud.setStatus('listening', 'x');
   hud.newTurn();
   assert.deepEqual(hud.view(0), { status: 'idle', offer: null, notice: null });
+});
+
+test('a local answer that can still go to a hosted detail route never says the question stays on this PC: the detail destination is named', () => {
+  const b = badgeFor({ model: 'local', detailRoute: 'claude' });
+  assert.equal(b.question, 'answer on this PC, detail: Claude');
+  assert.ok(!/stays on this PC/.test(b.line), b.line);
+  assert.equal(badgeFor({ model: 'claude', detailRoute: 'codex' }).question, 'Claude, detail: Codex');
+  assert.equal(badgeFor({ model: 'claude', detailRoute: 'claude' }).question, 'Claude', 'a provider already named is not said twice');
+  assert.equal(badgeFor({ model: 'local', detailRoute: 'local' }).question, 'stays on this PC', 'a local detail route goes nowhere');
+});
+
+test('a remote backend that is handed the question is named by host; one on this PC is not', () => {
+  const b = badgeFor({ model: 'local', backendUrl: 'https://backend.example.net/ask' });
+  assert.equal(b.question, 'answer on this PC, handoff: backend.example.net');
+  assert.ok(!/stays on this PC/.test(b.line), b.line);
+  assert.equal(badgeFor({ model: 'claude', detailRoute: 'codex', backendUrl: 'https://backend.example.net/ask' }).question, 'Claude, detail: Codex, handoff: backend.example.net');
+  assert.equal(badgeFor({ model: 'local', backendUrl: 'http://127.0.0.1:8090/ask' }).question, 'stays on this PC');
+  assert.equal(badgeFor({ model: 'local', backendUrl: 'http://localhost:8090' }).question, 'stays on this PC');
+  assert.equal(badgeFor({ model: 'local', backendUrl: 'http://[::1]:8090' }).question, 'stays on this PC');
+});
+
+test("the OpenAI route says OpenAI only for OpenAI's own host; any other endpoint is OpenAI-compatible with its host", () => {
+  assert.equal(badgeFor({ model: 'openai' }).question, 'OpenAI');
+  assert.equal(badgeFor({ model: 'openai', openaiBaseUrl: 'https://api.openai.com/v1' }).question, 'OpenAI');
+  assert.equal(badgeFor({ model: 'openai', openaiBaseUrl: 'https://gateway.example.org/v1' }).question, 'OpenAI-compatible (gateway.example.org)');
+  assert.equal(badgeFor({ model: 'claude', detailRoute: 'openai', openaiBaseUrl: 'https://gateway.example.org/v1' }).question, 'Claude, detail: OpenAI-compatible (gateway.example.org)');
+  assert.equal(badgeFor({ model: 'claude', laterRoute: 'openai', laterModel: 'x', openaiBaseUrl: 'https://gateway.example.org/v1' }).question, 'Claude and OpenAI-compatible (gateway.example.org)');
+  assert.ok(!/OpenAI(?!-)/.test(badgeFor({ model: 'openai', openaiBaseUrl: 'https://gateway.example.org/v1' }).line), 'no bare OpenAI');
+});
+
+test('the longest honest line still fits the tray tip with its state line', () => {
+  const b = badgeFor({ model: 'local', detailRoute: 'claude', backendUrl: 'https://backend.example.net/ask' }, ['local-speech-server'], 'server');
+  const tip = trayTip('listening', b.line);
+  assert.ok(tip.length <= TRAY_TIP_MAX, `${tip.length}: ${tip}`);
+  assert.ok(tip.includes('handoff: backend.example.net'), tip);
 });

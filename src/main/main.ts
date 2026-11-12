@@ -434,7 +434,7 @@ async function main(): Promise<void> {
   const plan = stepPlan(settings);
   const split = plan.split;
   /** Where a question's data goes, from the setup this run really has: the routes that write the answer, what hears the recording and what speaks the answer. Worded when asked. */
-  const dataBadgeLine = (): string => dataBadge({ model: plan.first.route, laterRoute: plan.later?.route, hearing, voice: serverBridge ? 'server' : speaking ? 'system' : 'none' }).line;
+  const dataBadgeLine = (): string => dataBadge({ model: plan.first.route, laterRoute: plan.later?.route, hearing, voice: serverBridge ? 'server' : speaking ? 'system' : 'none', detailRoute: settings.detailRoute, backendUrl: settings.backendUrl, openaiBaseUrl: settings.openaiBaseUrl }).line;
   const firstModel = makeModel(plan.first.route, plan.first.name, settings.effort, true, split === 'steps');
   const realModel = split === 'steps' && plan.later ? createStageModel(firstModel, makeModel(plan.later.route, plan.later.name, settings.effort, true, true)) : firstModel;
   // Recording (development): the answer can be written to a tape as it comes, or played back from one with its own timing.
