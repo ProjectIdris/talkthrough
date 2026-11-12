@@ -111,6 +111,8 @@ test("the OpenAI route says OpenAI only for OpenAI's own host; any other endpoin
   assert.equal(badgeFor({ model: 'openai' }).question, 'OpenAI');
   assert.equal(badgeFor({ model: 'openai', openaiBaseUrl: 'https://api.openai.com/v1' }).question, 'OpenAI');
   assert.equal(badgeFor({ model: 'openai', openaiBaseUrl: 'https://gateway.example.org/v1' }).question, 'OpenAI-compatible (gateway.example.org)');
+  assert.equal(badgeFor({ model: 'openai', openaiBaseUrl: 'https://api.openai.com.evil.example/v1' }).question, 'OpenAI-compatible (api.openai.com.evil.example)', 'a lookalike host is not OpenAI');
+  assert.equal(badgeFor({ model: 'openai', openaiBaseUrl: 'https://notopenai.com/v1' }).question, 'OpenAI-compatible (notopenai.com)', 'a host that only ends like OpenAI is not OpenAI');
   assert.equal(badgeFor({ model: 'claude', detailRoute: 'openai', openaiBaseUrl: 'https://gateway.example.org/v1' }).question, 'Claude, detail: OpenAI-compatible (gateway.example.org)');
   assert.equal(badgeFor({ model: 'claude', laterRoute: 'openai', laterModel: 'x', openaiBaseUrl: 'https://gateway.example.org/v1' }).question, 'Claude and OpenAI-compatible (gateway.example.org)');
   assert.ok(!/OpenAI(?!-)/.test(badgeFor({ model: 'openai', openaiBaseUrl: 'https://gateway.example.org/v1' }).line), 'no bare OpenAI');
