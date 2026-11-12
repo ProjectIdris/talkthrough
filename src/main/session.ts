@@ -57,6 +57,8 @@ export type SessionDeps = {
   backend?: Backend;
   send(displayId: number, message: SceneMessage): void;
   log(line: string): void;
+  /** The short line that says where this question's data goes (see shared/data-badge.ts), worded from the setup as it is when asked; shown with the listening cue. Absent: no line. */
+  dataBadge?(): string;
   /** Wakes the voice server when the keys first go down (see voice-bridge.ts); absent: no voice server, or one woken with the recogniser. */
   wakeVoice?(): Promise<void>;
   /** The record of each question (the person's setting, off by default): what was sent, heard and drawn goes to a folder of its own. Absent: nothing is kept. */
@@ -270,6 +272,17 @@ export function createSession(deps: SessionDeps) {
     }
   }
 
+  /** The listening cue, with the line that says where the question's data goes (a fault in wording it only leaves the line out). */
+  const listening = (displayId: number): void => {
+    let badge: string | undefined;
+    try {
+      badge = deps.dataBadge?.();
+    } catch (error) {
+      deps.log(`data badge: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    send(displayId, { kind: 'status', status: 'listening', ...(badge ? { badge } : {}) });
+  };
+
   const notice = (displayId: number, text: string, level: 'info' | 'error' | 'warning' = 'info', action?: 'hearing' | 'settings') => {
     send(displayId, { kind: 'status', status: 'idle' });
     send(displayId, { kind: 'notice', text, level, ...(action ? { action } : {}) });
@@ -327,7 +340,7 @@ export function createSession(deps: SessionDeps) {
     a.followup = true;
     a.keepThread = thread.length > 0;
     send(a.displayId, { kind: 'status', status: 'hush' });
-    send(a.displayId, { kind: 'status', status: 'listening' });
+    listening(a.displayId);
     return true;
   }
 
@@ -468,14 +481,14 @@ export function createSession(deps: SessionDeps) {
     }
     if (supersedes) send(a.displayId, { kind: 'status', status: 'idle' });
     send(a.displayId, { kind: 'status', status: 'hush' });
-    if (a.micStarted) send(a.displayId, { kind: 'status', status: 'listening' });
+    if (a.micStarted) listening(a.displayId);
   }
 
   /** The device is open and the recorder running. */
   function micStarted(): void {
     if (!attempt) return;
     attempt.micStarted = true;
-    if (attempt.chord) send(attempt.displayId, { kind: 'status', status: 'listening' });
+    if (attempt.chord) listening(attempt.displayId);
   }
 
   /** Either key came up after the chord was made. */

@@ -1,6 +1,6 @@
 import { Menu, nativeImage, Tray } from 'electron';
 import type { MenuItemConstructorOptions } from 'electron';
-import { TRAY_LINES, trayDotPixels, trayIconPixels } from './tray-state.ts';
+import { TRAY_LINES, trayDotPixels, trayIconPixels, trayTip } from './tray-state.ts';
 import type { TrayState } from './tray-state.ts';
 
 
@@ -35,6 +35,8 @@ export function createTray(handlers: {
   onClear(): void;
   /** Opens the settings window. */
   onSettings(): void;
+  /** Where a question's data goes, in a short line, worded from the setup as it is now (shown under the first line and in the tip). Absent: none. */
+  dataBadge?(): string;
   /** The keys held to ask, in words ("Right Ctrl + Right Shift"). */
   hotkeyLabel: string;
   onPin(): void;
@@ -49,13 +51,21 @@ export function createTray(handlers: {
 }): Tray & { refresh(): void; /** Shows what the app is doing: the icon, the first line of the menu and the tip. */ setState(state: TrayState): void } {
   let state: TrayState = 'ready';
   const tray = new Tray(trayIcon(state));
-  tray.setToolTip(`Talkthrough: ${TRAY_LINES[state]}`);
+  const badge = (): string | undefined => {
+    try {
+      return handlers.dataBadge?.() || undefined;
+    } catch {
+      return undefined; // a fault in wording the line leaves it out; the tray still works
+    }
+  };
+  tray.setToolTip(trayTip(state, badge()));
   const updateEntries = (): MenuItemConstructorOptions[] => {
     const item = handlers.updateItem?.();
     return item ? [{ type: 'separator' }, { label: item.label, enabled: item.enabled, click: item.click }] : [];
   };
   const build = () => Menu.buildFromTemplate([
       { label: TRAY_LINES[state], enabled: false, icon: dotIcon(state) },
+      ...(badge() ? [{ label: badge()!, enabled: false }] : []),
       { label: `Hold ${handlers.hotkeyLabel} to ask`, enabled: false },
       ...updateEntries(),
       { type: 'separator' },
@@ -73,12 +83,15 @@ export function createTray(handlers: {
     ]);
   tray.setContextMenu(build());
   return Object.assign(tray, {
-    refresh: () => tray.setContextMenu(build()),
+    refresh: () => {
+      tray.setToolTip(trayTip(state, badge()));
+      tray.setContextMenu(build());
+    },
     setState: (next: TrayState) => {
       if (next === state) return;
       state = next;
       tray.setImage(trayIcon(state));
-      tray.setToolTip(`Talkthrough: ${TRAY_LINES[state]}`);
+      tray.setToolTip(trayTip(state, badge()));
       tray.setContextMenu(build());
     },
   });

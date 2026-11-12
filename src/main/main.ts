@@ -10,6 +10,7 @@ import { createSpeechService } from './speech-service.ts';
 import { createOpenAIModel } from '../adapters/openai-model.ts';
 import { createLocalModel } from '../adapters/local-model.ts';
 import { stepPlan } from './model-plan.ts';
+import { dataBadge } from '../shared/data-badge.ts';
 import type { Route } from '../shared/settings-form.ts';
 import { createStepByStepModel } from '../adapters/step-by-step.ts';
 import { createTwoStepModel } from '../adapters/two-step.ts';
@@ -291,6 +292,22 @@ async function main(): Promise<void> {
     : speechService.engine;
   if (fixedQuestion) log('question text fixed for this run (no recogniser used)');
   else void speechService.status().then((s) => log(s.order.length > 0 ? `hearing: ${s.order.join(', then ')}` : 'no way to hear a question is set up'), () => undefined);
+  // What hears the recording follows what is installed (a download or a removal takes effect at once), so the badge below asks the service again after either.
+  let hearing: readonly string[] = [];
+  let trayRefresh: (() => void) | undefined;
+  const refreshHearing = (): Promise<void> => (fixedQuestion ? Promise.resolve() : speechService.status().then((s) => { hearing = s.order; trayRefresh?.(); }, () => undefined));
+  void refreshHearing();
+  const heardServiceForSettings: typeof speechService = {
+    ...speechService,
+    install: async (model, onProgress) => {
+      await speechService.install(model, onProgress);
+      await refreshHearing();
+    },
+    remove: async () => {
+      await speechService.remove();
+      await refreshHearing();
+    },
+  };
 
   // The API key, if the person uses that route: encrypted for their account, read only here, never logged.
   const keys = createKeyStore({ file: join(app.getPath('userData'), 'api-key.bin'), safeStorage });
@@ -376,7 +393,7 @@ async function main(): Promise<void> {
     page: settingsPage,
     firstRunPage,
     keys,
-    speech: speechService,
+    speech: heardServiceForSettings,
     tools: async () => ({ ...findTools({ claudeCommand: settings.claudeCommand, codexCommand: settings.codexCommand }), apiKey: keys.has() }),
     devices: () => media.devices(),
     micTest: () => runMicTest(),
@@ -416,6 +433,8 @@ async function main(): Promise<void> {
   // its answer a step to a call as the setting says; any route does so when a different model is named for the later steps.
   const plan = stepPlan(settings);
   const split = plan.split;
+  /** Where a question's data goes, from the setup this run really has: the routes that write the answer, what hears the recording and what speaks the answer. Worded when asked. */
+  const dataBadgeLine = (): string => dataBadge({ model: plan.first.route, laterRoute: plan.later?.route, hearing, voice: serverBridge ? 'server' : speaking ? 'system' : 'none' }).line;
   const firstModel = makeModel(plan.first.route, plan.first.name, settings.effort, true, split === 'steps');
   const realModel = split === 'steps' && plan.later ? createStageModel(firstModel, makeModel(plan.later.route, plan.later.name, settings.effort, true, true)) : firstModel;
   // Recording (development): the answer can be written to a tape as it comes, or played back from one with its own timing.
@@ -606,6 +625,7 @@ async function main(): Promise<void> {
     ...(record ? { record } : {}),
     ...(voiceWaker ? { wakeVoice: () => voiceWaker.wake() } : {}),
     logText: options.logSteps,
+    dataBadge: dataBadgeLine,
     micWindowMs: settings.micWindowMs,
     onReport: (report) => {
       if (!options.exitAfterChord && options.detailAfter === undefined) return;
@@ -681,6 +701,7 @@ async function main(): Promise<void> {
     },
     onPlaySample: () => playSample(screen.getPrimaryDisplay().id),
     onSettings: () => settingsWindow.open(),
+    dataBadge: dataBadgeLine,
     hotkeyLabel: chord.label,
     ...(updater ? { updateItem: () => { const line = trayLine(updater.status()); return line ? { ...line, click: () => void askInstall() } : null; } } : {}),
     onPin: () => session?.pin(displayUnderPointer().id),
@@ -703,6 +724,8 @@ async function main(): Promise<void> {
   });
   navConsent?.onChange(() => tray.refresh());
   trayStatusTarget = tray;
+  trayRefresh = () => tray.refresh();
+  tray.refresh(); // the hearing may have been found before the tray existed
 
   if (!options.noHotkey) {
     try {

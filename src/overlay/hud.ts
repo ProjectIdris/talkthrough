@@ -29,6 +29,8 @@ export const MORE_DELAY_MS = 600;
 
 export type HudView = {
   status: Status;
+  /** Where the question's data goes, in a short line; only while listening. */
+  badge?: string;
   /** The reason text of the offer, or null when there is none. */
   offer: string | null;
   notice: { text: string; level: NoticeLevel; alpha: number; action?: NoticeAction } | null;
@@ -49,6 +51,7 @@ export function shownStatus(hud: HudState, now: number): Status | 'more' {
 
 export class HudState {
   private status: Status = 'idle';
+  private badge: string | undefined;
   private offerReason: string | null = null;
   private notice: Notice | undefined;
   /** A retained warning returns after any temporary notice has faded. */
@@ -60,8 +63,10 @@ export class HudState {
     return NOTICE_MS[n.level] + (n.action ? ACTION_EXTRA_MS : 0);
   }
 
-  setStatus(status: Status): void {
+  /** The badge belongs to the listening cue: any other status takes it away. */
+  setStatus(status: Status, badge?: string): void {
     this.status = status;
+    this.badge = status === 'listening' ? badge : undefined;
   }
 
   /** The offer card; it stays until the next question starts, a click on it, or `dismissOffer`. */
@@ -142,7 +147,7 @@ export class HudState {
       const n = this.persistentNotice;
       notice = { text: n.text, level: n.level, alpha: 1, ...(n.action ? { action: n.action } : {}) };
     }
-    return { status: this.status, offer: this.offerReason, notice };
+    return { status: this.status, ...(this.status === 'listening' && this.badge ? { badge: this.badge } : {}), offer: this.offerReason, notice };
   }
 
   /** Milliseconds until the view changes by itself (a notice starting to fade or going), or undefined. */

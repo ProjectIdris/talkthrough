@@ -1521,3 +1521,24 @@ test('a first-time fault says what is wrong and what to do: no Claude Code, not 
   assert.equal(firstNotice(denied)?.action, 'settings');
   assert.match(await says(mic('Requested device not found')), /No microphone was found/);
 });
+
+test('the listening cue carries the line that says where the data goes, worded again at each press; a fault in wording it only leaves it out', async () => {
+  let line = 'Screen & question: stays on this PC · Recording: Windows speech (this PC) · Voice: system voice (this PC)';
+  const r = rig({ dataBadge: () => line });
+  const cues = () => r.sent.filter((m) => m.kind === 'status' && m.status === 'listening');
+  r.session.arm();
+  r.session.start();
+  r.session.micStarted();
+  assert.deepEqual(cues(), [{ kind: 'status', status: 'listening', badge: line }], 'the chord: the line comes with the cue, when the microphone is open');
+  r.session.stop();
+  await wait(60);
+  line = 'Screen & question: Claude · Recording: speech server · Voice: voice server';
+  assert.equal(r.session.startFollowup(), true);
+  assert.deepEqual(cues().at(-1), { kind: 'status', status: 'listening', badge: line }, 'the next press says what the settings are now');
+  const broken = rig({ dataBadge: () => { throw new Error('no'); } });
+  assert.equal(broken.session.startFollowup(), true);
+  assert.deepEqual(broken.sent.filter((m) => m.kind === 'status' && m.status === 'listening'), [{ kind: 'status', status: 'listening' }]);
+  const none = rig();
+  assert.equal(none.session.startFollowup(), true);
+  assert.deepEqual(none.sent.filter((m) => m.kind === 'status' && m.status === 'listening'), [{ kind: 'status', status: 'listening' }]);
+});

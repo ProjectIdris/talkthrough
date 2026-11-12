@@ -168,12 +168,12 @@ export type SceneMessage =
   | { kind: 'end'; escalate?: string }
   /**
    * hush: the chord was made, stop any speech still going now (marks stay; no cue);
-   * listening: recording has really started (show the cue);
+   * listening: recording has really started (show the cue, with `badge`, the short line that says where the question's data goes);
    * working: released, waiting for the first step; detail: a richer version of the scene is being written
    * (shown quietly; nothing is hidden); idle: hide the cue and the indicator;
    * waiting: a guide step is shown and the app waits for the person's click; checking: the click came and the screen is being looked at.
    */
-  | { kind: 'status'; status: 'hush' | 'listening' | 'working' | 'backend' | 'detail' | 'waiting' | 'checking' | 'idle' }
+  | { kind: 'status'; status: 'hush' | 'listening' | 'working' | 'backend' | 'detail' | 'waiting' | 'checking' | 'idle'; badge?: string }
   /** A short line that normally fades by itself; an incomplete-answer warning stays until dismissed or the next turn. */
   | { kind: 'notice'; text: string; level: 'info' | 'error' | 'warning'; /** Keep an incomplete-answer warning until dismissed or the next turn, even through long narration. */ persistent?: true; /** A button on the notice that fixes what it says: 'hearing' (Set up hearing) or 'settings' (Open Settings). */ action?: 'hearing' | 'settings' }
   /** The app asks whether it may act for the person (main shows a card of its own with a Yes and a No); null takes the question away. */
