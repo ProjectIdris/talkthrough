@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import { dataBadge } from '../src/shared/data-badge.ts';
 import type { VoiceKind } from '../src/shared/data-badge.ts';
 import { stepPlan } from '../src/main/model-plan.ts';
@@ -120,4 +121,12 @@ test('the longest honest line still fits the tray tip with its state line', () =
   const tip = trayTip('listening', b.line);
   assert.ok(tip.length <= TRAY_TIP_MAX, `${tip.length}: ${tip}`);
   assert.ok(tip.includes('handoff: backend.example.net'), tip);
+});
+
+test('the cue shows the whole badge line: it wraps and is never cut with an ellipsis', () => {
+  const html = readFileSync(new URL('../src/overlay/index.html', import.meta.url), 'utf8');
+  const rule = html.split(/\r?\n/).find((l) => l.includes('#status .badge {')) ?? '';
+  assert.ok(rule, 'the badge rule is there');
+  assert.ok(!/text-overflow/.test(rule) && !/nowrap/.test(rule), rule);
+  assert.match(rule, /white-space: normal/);
 });
