@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createGuide, waitOf } from '../src/main/guide.ts';
+import { createGuide, guideQuestion, waitOf } from '../src/main/guide.ts';
 import type { Click, Frame, GuideEnd, GuideEvent, GuideListener } from '../src/main/guide.ts';
 import type { Step } from '../src/scene/index.ts';
 import type { SceneMessage } from '../src/shared/ipc.ts';
@@ -82,6 +82,11 @@ test('a superseded replan failure cannot end a newer guide interaction', async (
 
 const flat = (v: number): Grid => ({ cols: GRID_COLS, rows: GRID_ROWS, luma: new Uint8Array(GRID_COLS * GRID_ROWS).fill(v) });
 const frame = (v: number): Frame => ({ screenshot: { mime: 'image/png', base64: `f${v}`, width: 10, height: 10 }, grid: flat(v) });
+const localChange = (base: Frame): Frame => {
+  const luma = new Uint8Array(base.grid.luma);
+  for (let y = 5; y < 13; y++) for (let x = 65; x < 73; x++) luma[y * GRID_COLS + x] = 90;
+  return { screenshot: { ...base.screenshot, base64: 'near-target-change' }, grid: { ...base.grid, luma } };
+};
 /** The same screen again; a page that turned (every block differs); another page. */
 const SAME = frame(235), TURNED = frame(90), OTHER = frame(150);
 
@@ -93,25 +98,26 @@ const TARGET = { x: 400, y: 100, w: 100, h: 40 };
 const on: Click = { x: 450, y: 120, displayId: 7 };
 const away: Click = { x: 800, y: 800, displayId: 7 };
 
-type Replan = (info: { frame: Frame; click: Click; history: readonly GuideEvent[]; shown: readonly Step[]; clears: readonly string[] }) => Promise<void>;
+type Replan = (info: { frame: Frame; click?: Click | null; history: readonly GuideEvent[]; shown: readonly Step[]; clears: readonly string[] }) => Promise<void>;
 
 /**
  * A guide with a screen that starts as `first` and becomes whatever a click is told to make it (after the
  * button goes down, as it would in an app).
  */
-function rig(first: Frame, options: { replan?: Replan } = {}) {
+function rig(first: Frame, options: { replan?: Replan; readWindow?: () => Promise<{ id: number; bounds: { x: number; y: number; width: number; height: number } } | null>; capture?: () => Promise<Frame> } = {}) {
   const sent: SceneMessage[] = [];
   let listener: GuideListener | undefined;
   let listening = 0;
   let stopped = 0;
   let finished = 0;
   const ends: GuideEnd[] = [];
-  const idleRuns: Array<() => void> = [];
+  const timers: Array<{ ms: number; run: () => void; canceled: boolean }> = [];
   let screen = first;
   const g = createGuide({
     displayId: 7,
     send: (m) => void sent.push(m),
-    capture: async () => screen,
+    capture: options.capture ?? (async () => screen),
+    readWindow: options.readWindow,
     listen: (l) => {
       listener = l;
       listening++;
@@ -125,9 +131,10 @@ function rig(first: Frame, options: { replan?: Replan } = {}) {
     onEnd: (why) => void ends.push(why),
     log: () => undefined,
     sleep: async () => undefined,
-    after: (_ms, run) => {
-      idleRuns.push(run);
-      return () => undefined;
+    after: (ms, run) => {
+      const timer = { ms, run, canceled: false };
+      timers.push(timer);
+      return () => { timer.canceled = true; };
     },
   });
   const kinds = () => sent.map((m) => (m.kind === 'status' ? `status:${m.status}` : m.kind === 'notice' ? `notice:${m.level}` : m.kind));
@@ -140,7 +147,16 @@ function rig(first: Frame, options: { replan?: Replan } = {}) {
   };
   const says = () => sent.filter((m): m is Extract<SceneMessage, { kind: 'step' }> => m.kind === 'step').map((m) => m.step.say);
   return {
-    g, sent, kinds, click, says, ends, idleRuns,
+    g, sent, kinds, click, says, ends, timers,
+    fireWatch: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const timer = timers.find((candidate) => candidate.ms === 1000 && !candidate.canceled);
+      assert.ok(timer, 'a visible-state poll is armed while the guide waits');
+      timer.canceled = true;
+      timer.run();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    },
     get listener() { return listener!; },
     get listening() { return listening; },
     get stopped() { return stopped; },
@@ -211,7 +227,7 @@ test('a click away from the target that changes the screen asks for a new plan f
   const holder: { g?: ReturnType<typeof rig>['g'] } = {};
   const r = rig(SAME, {
     replan: async (info) => {
-      got.push({ ...info, history: [...info.history], shown: [...info.shown] });
+      got.push({ frame: info.frame, click: info.click!, history: [...info.history], shown: [...info.shown] });
       holder.g!.push(guideStep('new one', TARGET));
       holder.g!.streamEnded();
     },
@@ -273,10 +289,119 @@ test('the chord (a new question) ends the guide without touching the page', () =
 test('a guide nobody clicks on gives up after its time and clears the page', () => {
   const r = rig(SAME);
   r.g.push(guideStep('one', TARGET));
-  assert.ok(r.idleRuns.length >= 1);
-  r.idleRuns.at(-1)!();
+  const idle = r.timers.filter((timer) => timer.ms === 10 * 60_000 && !timer.canceled);
+  assert.ok(idle.length >= 1);
+  idle.at(-1)!.run();
   assert.deepEqual(r.ends, ['idle']);
   assert.equal(r.kinds().at(-1), 'clear');
+});
+
+test('scrolling while a guide waits clears its arrow and replans from the changed screen', async () => {
+  const replans: Array<{ frame: Frame; click?: Click | null; history: readonly GuideEvent[]; clears: readonly string[] }> = [];
+  const r = rig(SAME, { replan: async (info) => { replans.push(info); } });
+  r.g.push(checklistStep('one'));
+  r.listener.wheel?.();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(replans.length, 1);
+  assert.equal(replans[0]!.click, null, 'a scroll has no click location');
+  assert.equal(replans[0]!.history.at(-1)!.outcome, 'changed');
+  assert.match(guideQuestion('original request', replans[0]!), /screen or foreground window changed while they were choosing/);
+  assert.ok(replans[0]!.clears.includes('b-one') && replans[0]!.clears.includes('plan'));
+  const clearBeforeResponse = r.sent.find((message) => message.kind === 'step' && message.step.say.includes('screen changed'));
+  assert.ok(clearBeforeResponse, 'the old arrow is cleared with a short spoken notice before the replacement arrives');
+  assert.deepEqual(clearBeforeResponse.kind === 'step' ? clearBeforeResponse.step.actions : [], [
+    { op: 'clear', target: 'b-one' }, { op: 'clear', target: 'plan' },
+  ]);
+});
+
+test('typing while a guide waits invalidates the step before any further click', async () => {
+  let replans = 0;
+  const r = rig(SAME, { replan: async () => { replans++; } });
+  r.g.push(guideStep('one', TARGET));
+  r.listener.key?.();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(replans, 1);
+  assert.equal(r.kinds().at(-1), 'status:working');
+});
+
+test('moving or resizing the foreground target window while waiting triggers replanning', async () => {
+  for (const change of [{ x: 80, width: 800 }, { x: 10, width: 900 }]) {
+    let bounds = { x: 10, y: 20, width: 800, height: 600 };
+    let replans = 0;
+    const r = rig(SAME, { readWindow: async () => ({ id: 11, bounds }), replan: async () => { replans++; } });
+    r.g.push(guideStep('one', TARGET));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    bounds = { ...bounds, ...change };
+    await r.fireWatch();
+    assert.equal(replans, 1);
+    assert.equal(r.g.active, true, 'the guide remains alive while a new plan is requested');
+    r.g.end('superseded');
+  }
+});
+
+test('a new foreground modal while waiting invalidates the old target', async () => {
+  let foreground = { id: 11, bounds: { x: 10, y: 20, width: 800, height: 600 } };
+  let replans = 0;
+  const r = rig(SAME, { readWindow: async () => foreground, replan: async () => { replans++; } });
+  r.g.push(guideStep('one', TARGET));
+  await Promise.resolve();
+  foreground = { id: 22, bounds: { x: 40, y: 50, width: 500, height: 400 } };
+  await r.fireWatch();
+  assert.equal(replans, 1);
+});
+
+test('a screen change near the target while waiting invalidates the old target', async () => {
+  let screen = SAME;
+  let replans = 0;
+  const r = rig(SAME, { capture: async () => screen, replan: async () => { replans++; } });
+  r.g.push(guideStep('one', TARGET));
+  await Promise.resolve();
+  screen = localChange(SAME);
+  await r.fireWatch();
+  assert.equal(replans, 1);
+});
+
+test('a late screen poll cannot replan after Escape', async () => {
+  let resolveFresh!: (frame: Frame) => void;
+  let calls = 0;
+  let replans = 0;
+  const r = rig(SAME, {
+    capture: () => {
+      calls++;
+      if (calls === 1) return Promise.resolve(SAME);
+      if (calls === 2) return Promise.resolve(TURNED);
+      return new Promise<Frame>((resolve) => { resolveFresh = resolve; });
+    },
+    replan: async () => { replans++; },
+  });
+  r.g.push(guideStep('one', TARGET));
+  await Promise.resolve();
+  const poll = r.fireWatch();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(calls, 3, 'change detection is followed by a fresh settled capture');
+  r.listener.escape();
+  resolveFresh(OTHER);
+  await poll;
+  assert.equal(replans, 0);
+  assert.deepEqual(r.ends, ['escape']);
+});
+
+test('a replan result that arrives after Escape cannot redraw the stale arrow', async () => {
+  let finishReplan!: () => void;
+  let r!: ReturnType<typeof rig>;
+  r = rig(SAME, { replan: async () => {
+    await new Promise<void>((resolve) => { finishReplan = resolve; });
+    r.g.push(guideStep('stale result', TARGET));
+  } });
+  r.g.push(guideStep('current', TARGET));
+  r.listener.wheel?.();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const shownBeforeEscape = r.says();
+  r.listener.escape();
+  finishReplan();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(r.says(), shownBeforeEscape);
+  assert.equal(r.g.active, false);
 });
 
 test('a plan that cannot be made ends the guide with an error notice', async () => {

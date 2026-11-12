@@ -1,9 +1,15 @@
 // Windows the person does not want looked at: if the window in front matches an entry of their list, a press of the chord does
-// nothing (no microphone, no screen grab, nothing sent anywhere) and the overlay says so. Only the window in front is checked,
-// and only by its app name, its program file and its title, read when the chord begins; nothing is kept.
+// nothing (no microphone, no screen grab, nothing sent anywhere) and the overlay says so. The list check uses the foreground
+// window's app name, program file and title. Guide mode also uses its transient id and bounds while a step is armed.
 
 /** What is known about the window in front. */
-export type FrontWindow = { title?: string; appName?: string; path?: string };
+export type FrontWindow = {
+  title?: string;
+  appName?: string;
+  path?: string;
+  id?: number;
+  bounds?: { x: number; y: number; width: number; height: number };
+};
 
 /** The most entries, and the longest one, a list may hold (the settings window and the file are both held to this). */
 export const SKIP_MAX_ENTRIES = 50;

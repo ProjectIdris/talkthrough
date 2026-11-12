@@ -19,12 +19,14 @@ import type { NavConsent } from './nav-consent.ts';
 import type { SceneMessage } from '../shared/ipc.ts';
 import { inTarget, screenChanged } from '../shared/screen-diff.ts';
 import type { Box, Grid } from '../shared/screen-diff.ts';
+import { SKIP_DEADLINE_MS } from './skip-list.ts';
 
 /** A click, on the 0..1000 scale of the display it landed on. */
 export type Click = { x: number; y: number; displayId: number; button?: number };
 
 /** The screen at one moment: the picture the model would be shown, and its brightness grid. */
 export type Frame = { screenshot: Screenshot; grid: Grid };
+export type GuideWindow = { id?: number; bounds?: { x: number; y: number; width: number; height: number } };
 
 export type GuideEvent = {
   /** The words of the step. */
@@ -32,8 +34,8 @@ export type GuideEvent = {
   /** Where the step said to click, if it said. */
   expect: Box | null;
   click: { x: number; y: number } | null;
-  /** followed: the click was on the target and the screen changed; elsewhere: the screen changed after a click away from the target; unchanged: nothing changed. */
-  outcome: 'followed' | 'elsewhere' | 'unchanged' | 'navigated';
+  /** followed/elsewhere/navigated are click outcomes; changed is a screen or foreground-window change while the guide was waiting. */
+  outcome: 'followed' | 'elsewhere' | 'unchanged' | 'navigated' | 'changed';
   /** For a move the app made for them: what it was. */
   nav?: NavKind;
   navDir?: NavDir;
@@ -74,13 +76,15 @@ export type GuideDeps = {
   onShow?(step: Step, shaped: Step): void;
   /** A fresh screenshot of the display (and its grid). May throw. */
   capture(): Promise<Frame>;
+  /** The current foreground window identity and screen bounds, from the existing isolated window reader. */
+  readWindow?(): Promise<GuideWindow | null>;
   /** Starts listening for clicks and Escape; returns how to stop. Called when the first waiting step is shown. */
   listen(listener: GuideListener): GuideWatch;
   /**
-   * The click landed away from where the step pointed and the screen changed: make a new plan from `frame`.
+   * The screen changed while the guide was waiting: make a new plan from `frame` and its event history.
    * Its steps come back through push(), and streamEnded() ends them. Rejecting ends the guide.
    */
-  replan(info: { frame: Frame; click: Click; history: readonly GuideEvent[]; shown: readonly Step[]; clears: readonly string[] }): Promise<void>;
+  replan(info: { frame: Frame; click?: Click | null; history: readonly GuideEvent[]; shown: readonly Step[]; clears: readonly string[] }): Promise<void>;
   /** What to send when the guide has run its course (the end of the turn, with anything the model asked for). */
   finish(): void;
   /** The guide is over, however it ended. */
@@ -109,6 +113,8 @@ export type GuideOptions = {
   settleMs: number;
   /** How long a guide may wait for a click before it gives up. */
   idleMs: number;
+  /** How often an armed guide rechecks the foreground window and target screen neighbourhood. */
+  waitPollMs: number;
   /** How many events the history keeps. */
   historyMax: number;
   /** Navigation: how long after the step's words the app waits before acting (the words and the announcement are spoken first), and how much more for each character said. */
@@ -130,6 +136,7 @@ export const GUIDE_OPTIONS: GuideOptions = {
   elsewhereChecks: [300, 700, 1200],
   settleMs: 350,
   idleMs: 10 * 60_000,
+  waitPollMs: 1000,
   historyMax: 8,
   navBeatMs: 2400,
   navMsPerChar: 70,
@@ -143,16 +150,19 @@ export const GUIDE_OPTIONS: GuideOptions = {
   navNearHalf: 80,
 };
 
+const GUIDE_WINDOW_READ_TIMEOUT_MS = SKIP_DEADLINE_MS;
+
 /**
  * The question for a new plan made partway through a walk: the original question, and what has happened so far, so the
  * model carries on from the screen it is shown now instead of starting again.
  */
-export function guideQuestion(question: string, info: { history: readonly GuideEvent[]; click: Click }): string {
+export function guideQuestion(question: string, info: { history: readonly GuideEvent[]; click?: Click | null }): string {
   const lines = info.history.map((e) => {
     const said = e.say.length > 140 ? `${e.say.slice(0, 137)}...` : e.say;
     const how = e.outcome === 'followed' ? 'they clicked where it said and the screen changed'
       : e.outcome === 'elsewhere' ? `they clicked elsewhere (at ${e.click?.x ?? '?'}, ${e.click?.y ?? '?'}) and the screen changed`
         : e.outcome === 'navigated' ? `${navWords(e)} for them (they had allowed it) and the screen changed`
+        : e.outcome === 'changed' ? 'the screen or foreground window changed while they were choosing'
           : e.nav ? `${navWords(e)} for them (they had allowed it) and nothing changed`
             : 'they clicked and nothing changed';
     return `- "${said}": ${how}.`;
@@ -199,8 +209,8 @@ export function waitOf(step: Step): { target: Box | null } | null {
 const MARK_OPS: ReadonlySet<string> = new Set(VARIANTS.filter((v) => v.creates === 'mark' || v.creates === 'pin').map((v) => v.op));
 const isMark = (a: Action): a is Action & { id: string } => MARK_OPS.has(a.op) && typeof (a as { id?: unknown }).id === 'string';
 
-/** idle: between steps (or while a new plan is being made); waiting: a step has asked for a click; checking: the click came and the screen is being looked at. */
-type Phase = 'idle' | 'waiting' | 'checking' | 'navigating' | 'ended';
+/** idle: between steps; waiting: a step has asked for a click; checking: the click is being verified; replanning: the screen changed and a new frame is being captured. */
+type Phase = 'idle' | 'waiting' | 'checking' | 'replanning' | 'navigating' | 'ended';
 
 export function createGuide(deps: GuideDeps) {
   const o: GuideOptions = { ...GUIDE_OPTIONS, ...deps.options };
@@ -221,6 +231,8 @@ export function createGuide(deps: GuideDeps) {
   let stopListening: GuideWatch | null = null;
   let clickDown: Click | null = null;
   let replanGeneration = 0;
+  let waitWatchGeneration = 0;
+  let cancelWaitWatch: (() => void) | null = null;
   let cancelIdle: (() => void) | null = null;
   let told = false;
   // Navigation: how many moves the app has made for the person in this walk, why the one being prepared was stopped, and a
@@ -305,10 +317,139 @@ export function createGuide(deps: GuideDeps) {
     cancelIdle = after(o.idleMs, () => end('idle'));
   }
 
+  function disarmWaitWatch(): void {
+    waitWatchGeneration++;
+    cancelWaitWatch?.();
+    cancelWaitWatch = null;
+  }
+
+  function safeReadWindow(): Promise<GuideWindow | null | undefined> {
+    const readWindow = deps.readWindow;
+    if (!readWindow) return Promise.resolve(undefined);
+    return new Promise((resolve) => {
+      let settled = false;
+      const cancel = after(GUIDE_WINDOW_READ_TIMEOUT_MS, () => {
+        settled = true;
+        resolve(undefined);
+      });
+      let read: Promise<GuideWindow | null>;
+      try {
+        read = readWindow();
+      } catch {
+        settled = true;
+        cancel();
+        resolve(undefined);
+        return;
+      }
+      void read.then((window) => {
+        if (settled) return;
+        settled = true;
+        cancel();
+        resolve(window);
+      }, () => {
+        if (settled) return;
+        settled = true;
+        cancel();
+        resolve(undefined);
+      });
+    });
+  }
+
+  function windowChanged(before: GuideWindow | null | undefined, after: GuideWindow | null | undefined): boolean {
+    if (after === undefined || before === undefined) return false; // a failed read is unknown, not a window change
+    if (before === null || after === null) return before !== after;
+    if (before.id !== undefined && after.id !== undefined && before.id !== after.id) return true;
+    const a = before.bounds, b = after.bounds;
+    if (!a || !b || ![a.x, a.y, a.width, a.height, b.x, b.y, b.width, b.height].every(Number.isFinite)) return false;
+    return a.x !== b.x || a.y !== b.y || a.width !== b.width || a.height !== b.height;
+  }
+
+  function waitIsCurrent(generation: number, waiting: NonNullable<typeof current>): boolean {
+    return generation === waitWatchGeneration && phase === 'waiting' && current === waiting;
+  }
+
+  function armWaitWatch(waiting: NonNullable<typeof current>): void {
+    disarmWaitWatch();
+    const generation = ++waitWatchGeneration;
+    void Promise.all([waiting.start, safeReadWindow()]).then(([beforeFrame, beforeWindow]) => {
+      if (!waitIsCurrent(generation, waiting)) return;
+      const poll = (): void => {
+        if (!waitIsCurrent(generation, waiting)) return;
+        cancelWaitWatch = after(o.waitPollMs, () => {
+          cancelWaitWatch = null;
+          void (async () => {
+            const afterWindow = await safeReadWindow();
+              if (!waitIsCurrent(generation, waiting)) return;
+            const afterFrame = await safeCapture();
+            if (!waitIsCurrent(generation, waiting)) return;
+            const moved = windowChanged(beforeWindow, afterWindow);
+            const changed = beforeFrame && afterFrame ? screenChanged(beforeFrame.grid, afterFrame.grid, waiting.target).changed : false;
+            if (moved || changed) {
+              invalidateWaiting(waiting, generation);
+              return;
+            }
+            poll();
+          })();
+        });
+      };
+      poll();
+    });
+  }
+
+  function invalidateWaiting(waiting: NonNullable<typeof current>, generation?: number): void {
+    if (current !== waiting || phase !== 'waiting' || (generation !== undefined && generation !== waitWatchGeneration)) return;
+    phase = 'replanning';
+    disarmWaitWatch();
+    clickDown = null;
+    baseline = null;
+    cancelIdle?.();
+    cancelIdle = null;
+    stopListening?.clicks?.(false);
+    remember({ say: waiting.step.say, expect: waiting.target, click: null, outcome: 'changed' });
+
+    const clears = [...new Set([...live, ...pendingClears, ...(checklist ? [checklist.id] : [])])];
+    live = [];
+    pendingClears = [];
+    pendingTicks = [];
+    checklist = null;
+    ticked.clear();
+    current = null;
+    queue.length = 0;
+    streamDone = false;
+    taken = follows;
+    letGo(null);
+    // Remove the stale target and checklist before asking for their replacement.
+    deps.send({ kind: 'step', step: { say: "The screen changed. I'll take another look.", actions: clears.map((id) => ({ op: 'clear', target: id }) as Action) } });
+    deps.send({ kind: 'status', status: 'working' });
+    const request = ++replanGeneration;
+    void (async () => {
+      await sleep(o.settleMs);
+      if (request !== replanGeneration || phase !== 'replanning') return;
+      const frame = await safeCapture();
+      if (request !== replanGeneration || phase !== 'replanning') return;
+      if (!frame) {
+        deps.send({ kind: 'notice', text: "I couldn't look at the changed screen, so I stopped the guide.", level: 'error' });
+        end('failed');
+        return;
+      }
+      reference = frame;
+      phase = 'idle';
+      try {
+        await deps.replan({ frame, click: null, history: [...history], shown: [...shown], clears });
+      } catch (error) {
+        if (request !== replanGeneration) return;
+        deps.log(`guide: could not make a new plan (${error instanceof Error ? error.message : String(error)})`);
+        deps.send({ kind: 'notice', text: "I couldn't work out the next step. Hold the keys and ask me again.", level: 'error' });
+        end('failed');
+      }
+    })();
+  }
+
   function end(why: GuideEnd): void {
     if (phase === 'ended') return;
     phase = 'ended';
     replanGeneration++;
+    disarmWaitWatch();
     clickDown = null;
     cancelIdle?.();
     stopListening?.();
@@ -385,6 +526,7 @@ export function createGuide(deps: GuideDeps) {
     clickDown = null;
     stopListening.clicks?.(true);
     armIdle();
+    armWaitWatch(current);
   }
 
   const listener: GuideListener = {
@@ -401,10 +543,12 @@ export function createGuide(deps: GuideDeps) {
     },
     // Typing, or any other key, while the app is about to act stops it (not while it waits for a yes: the keys are how they say it).
     key: () => {
+      if (phase === 'waiting' && current) { invalidateWaiting(current); return; }
       if (phase === 'navigating' && !asking) navStop = 'key';
     },
     // The wheel is the person's hand on the screen, never an answer: it stops the move, and an open question is answered no.
     wheel: () => {
+      if (phase === 'waiting' && current) { invalidateWaiting(current); return; }
       if (phase !== 'navigating') return;
       navStop = 'wheel';
       if (asking) deps.navigation?.consent?.cancel();
@@ -453,6 +597,7 @@ export function createGuide(deps: GuideDeps) {
 
   async function checkClick(click: Click, now: NonNullable<typeof current>, before: Promise<Frame | null>, via?: GoRequest): Promise<void> {
     phase = 'checking';
+    disarmWaitWatch();
     clickDown = null;
     stopListening?.clicks?.(false);
     cancelIdle?.();
@@ -501,6 +646,7 @@ export function createGuide(deps: GuideDeps) {
         deps.send({ kind: 'notice', text: "Nothing changed on the screen yet. Click again, or hold the keys and ask me.", level: 'info' });
       }
       armIdle();
+      armWaitWatch(now);
       return;
     }
     if (onTarget) {
@@ -583,6 +729,7 @@ export function createGuide(deps: GuideDeps) {
       stopListening?.clicks?.(true);
       deps.send({ kind: 'status', status: 'waiting' });
       armIdle();
+      armWaitWatch(c);
       const up = pendingUp;
       pendingUp = null;
       if (up) void checkClick(up, c, baseline ?? c.start);

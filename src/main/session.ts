@@ -12,7 +12,7 @@ import type { MicResult, Milestone, SceneMessage, Stroke } from '../shared/ipc.t
 import { isRealStroke } from '../shared/pen.ts';
 import { createGuide, guideQuestion, waitOf } from './guide.ts';
 import { parseConsent } from './nav-consent.ts';
-import type { Frame, GuideListener, GuideNavigation, GuideOptions } from './guide.ts';
+import type { Frame, GuideListener, GuideNavigation, GuideOptions, GuideWindow } from './guide.ts';
 import type { Grid } from '../shared/screen-diff.ts';
 import type { SkipVerdict } from './skip-list.ts';
 import { parseSpoken } from './phrases.ts';
@@ -88,6 +88,7 @@ export type SessionDeps = {
    */
   guide?: {
     capture(displayId: number): Promise<Frame>;
+    readWindow?(): Promise<GuideWindow | null>;
     /** The coarse brightness grid of a screenshot (so the guide can compare the screen with the picture the model was given). */
     gridOf?(shot: Screenshot): Grid;
     listen(displayId: number, listener: GuideListener): () => void;
@@ -636,6 +637,7 @@ export function createSession(deps: SessionDeps) {
           send(displayId, message);
         },
         capture: () => deps.guide!.capture(displayId),
+        ...(deps.guide?.readWindow ? { readWindow: deps.guide.readWindow } : {}),
         // The picture the model was given: a move for the person is made only if the screen near it still looks like this.
         ...(deps.guide?.gridOf && modelPicture ? { reference: () => ({ screenshot: modelPicture, grid: deps.guide!.gridOf!(modelPicture) }) } : {}),
         listen: (listener) => deps.guide!.listen(displayId, listener),

@@ -552,6 +552,10 @@ async function main(): Promise<void> {
         media.release(c.grabId);
         return { screenshot: c.screenshot, grid: gridOf(c.screenshot) };
       },
+      readWindow: async () => {
+        const window = await frontReader.read();
+        return window ? { ...(window.id !== undefined ? { id: window.id } : {}), ...(window.bounds ? { bounds: window.bounds } : {}) } : null;
+      },
       gridOf,
       listen: (_displayId, listener) => {
         // Screen pixels from the hook, on the 0..1000 scale of the display they landed on.

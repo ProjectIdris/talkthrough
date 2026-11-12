@@ -1,7 +1,6 @@
-// The window in front, for the list of windows to skip (skip-list.ts). Read by name, program file and title only, on demand, and not
-// kept. The read is done in a worker thread (front-window-worker.ts), so a read that hangs cannot freeze the app; whoever asks gives up
-// after a deadline. If the reader will not load or stops, every read fails (which the skip check treats as "do not look"), and the
-// reader is started again on a later read, at most every few seconds.
+// The foreground window, for the skip list and guide-mode stale-target checks. Its identity/bounds are used only while a guide step is
+// armed and are not retained after the walk. Reads run in a worker thread (front-window-worker.ts), so a hung native read cannot freeze
+// the app; callers give up after a deadline. A stopped reader is started again on a later read.
 
 import { Worker } from 'node:worker_threads';
 import { SKIP_DEADLINE_MS } from './skip-list.ts';
