@@ -633,7 +633,12 @@ export function createSession(deps: SessionDeps) {
         },
         send: (message) => {
           // The guide clears the page by id between steps: the scene the answers are checked against forgets those ids too.
-          if (message.kind === 'step' && guideChecking) for (const a of message.step.actions) if (a.op === 'clear') applyClear(guideChecking, a.target);
+          if (message.kind === 'step' && guideChecking) {
+            for (const a of message.step.actions) if (a.op === 'clear') applyClear(guideChecking, a.target);
+          } else if (message.kind === 'clear') {
+            applyClear(state, 'all');
+            if (guideChecking && guideChecking !== state) applyClear(guideChecking, 'all');
+          }
           send(displayId, message);
         },
         capture: () => deps.guide!.capture(displayId),
@@ -642,6 +647,7 @@ export function createSession(deps: SessionDeps) {
         ...(deps.guide?.gridOf && modelPicture ? { reference: () => ({ screenshot: modelPicture, grid: deps.guide!.gridOf!(modelPicture) }) } : {}),
         listen: (listener) => deps.guide!.listen(displayId, listener),
         replan: (info) => replanWalk(displayId, g, question, info),
+        invalidateProducer: () => { if (walking?.guide === g) walking.controller.abort(); },
         finish: () => send(displayId, { kind: 'end', ...(escalate ? { escalate } : {}) }),
         onEnd: (why) => {
           if (walking?.guide === g) {

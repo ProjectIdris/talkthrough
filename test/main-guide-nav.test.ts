@@ -375,7 +375,7 @@ test('a pause stops the move: no question, no act; a pause during the question i
   assert.equal(r3.g.active, true);
 });
 
-test('the mouse wheel while the app asks for its yes answers no: no move, the card goes away, no yes is remembered; a wheel with no move coming changes nothing', async () => {
+test('the mouse wheel while the app asks for its yes answers no; while a normal wait is armed it replans', async () => {
   const c = consented();
   const r = rig(SAME, c.nav);
   r.g.push(goStep('open the tab'));
@@ -388,14 +388,15 @@ test('the mouse wheel while the app asks for its yes answers no: no move, the ca
   assert.equal(c.consent.given(), false, 'no yes is remembered');
   assert.equal(consentTexts(r).at(-1), null, 'the card is gone');
   assert.equal(r.g.active, true);
-  // a step with no go is only a wait: a wheel turn is nothing to it
+  // A no-go step is still an armed guide wait: scrolling can move the target, so it must clear and replan.
   const p = rig(SAME, fakeNav().nav);
   p.g.push(plainStep('click here'));
   await p.settle();
   p.listener.wheel?.();
   await p.settle();
   assert.equal(p.g.active, true);
-  assert.equal((p.sent.at(-1) as { status: string }).status, 'waiting');
+  assert.equal((p.sent.at(-1) as { status: string }).status, 'working');
+  assert.ok(p.sent.some((message) => message.kind === 'clear'), 'the previous target clears immediately');
 });
 
 test('the walk ending while the question is open closes it', async () => {

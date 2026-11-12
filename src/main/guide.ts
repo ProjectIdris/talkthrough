@@ -17,7 +17,7 @@ import type { Action, Step } from '../scene/index.ts';
 import type { NavDir, NavKind } from '../shared/nav-guard.ts';
 import type { NavConsent } from './nav-consent.ts';
 import type { SceneMessage } from '../shared/ipc.ts';
-import { inTarget, screenChanged } from '../shared/screen-diff.ts';
+import { inTarget, screenChanged, LOCAL_MIN_BLOCKS, SCREEN_SHARE } from '../shared/screen-diff.ts';
 import type { Box, Grid } from '../shared/screen-diff.ts';
 import { SKIP_DEADLINE_MS } from './skip-list.ts';
 
@@ -85,6 +85,8 @@ export type GuideDeps = {
    * Its steps come back through push(), and streamEnded() ends them. Rejecting ends the guide.
    */
   replan(info: { frame: Frame; click?: Click | null; history: readonly GuideEvent[]; shown: readonly Step[]; clears: readonly string[] }): Promise<void>;
+  /** Invalidates the answer producer currently feeding this guide, synchronously when its target becomes stale. */
+  invalidateProducer?(): void;
   /** What to send when the guide has run its course (the end of the turn, with anything the model asked for). */
   finish(): void;
   /** The guide is over, however it ended. */
@@ -151,6 +153,8 @@ export const GUIDE_OPTIONS: GuideOptions = {
 };
 
 const GUIDE_WINDOW_READ_TIMEOUT_MS = SKIP_DEADLINE_MS;
+// A localized hover fill is smaller than a real content transition. Large menus/dialogs still pass the full-screen threshold.
+const WAIT_LOCAL_CHANGE_SHARE = 0.14;
 
 /**
  * The question for a new plan made partway through a walk: the original question, and what has happened so far, so the
@@ -379,12 +383,20 @@ export function createGuide(deps: GuideDeps) {
           cancelWaitWatch = null;
           void (async () => {
             const afterWindow = await safeReadWindow();
-              if (!waitIsCurrent(generation, waiting)) return;
+            if (!waitIsCurrent(generation, waiting)) return;
+            // Window identity and bounds are authoritative evidence; do not let a slow screenshot hold the old arrow up.
+            if (windowChanged(beforeWindow, afterWindow)) {
+              invalidateWaiting(waiting, generation);
+              return;
+            }
             const afterFrame = await safeCapture();
             if (!waitIsCurrent(generation, waiting)) return;
-            const moved = windowChanged(beforeWindow, afterWindow);
-            const changed = beforeFrame && afterFrame ? screenChanged(beforeFrame.grid, afterFrame.grid, waiting.target).changed : false;
-            if (moved || changed) {
+            const change = beforeFrame && afterFrame ? screenChanged(beforeFrame.grid, afterFrame.grid, waiting.target) : null;
+            // Keep the whole-screen modal threshold, but require a larger local change so ordinary button hover styling
+            // cannot replace the guide. Click verification retains the more sensitive shared threshold.
+            const changed = change !== null && (change.screen.share >= SCREEN_SHARE ||
+              (change.local !== null && change.local.blocks >= LOCAL_MIN_BLOCKS && change.local.share >= WAIT_LOCAL_CHANGE_SHARE));
+            if (changed) {
               invalidateWaiting(waiting, generation);
               return;
             }
@@ -400,6 +412,7 @@ export function createGuide(deps: GuideDeps) {
     if (current !== waiting || phase !== 'waiting' || (generation !== undefined && generation !== waitWatchGeneration)) return;
     phase = 'replanning';
     disarmWaitWatch();
+    deps.invalidateProducer?.();
     clickDown = null;
     baseline = null;
     cancelIdle?.();
@@ -418,8 +431,9 @@ export function createGuide(deps: GuideDeps) {
     streamDone = false;
     taken = follows;
     letGo(null);
-    // Remove the stale target and checklist before asking for their replacement.
-    deps.send({ kind: 'step', step: { say: "The screen changed. I'll take another look.", actions: clears.map((id) => ({ op: 'clear', target: id }) as Action) } });
+    // Clear the already-painted scene synchronously, outside the speech/action queue, then explain and replan.
+    deps.send({ kind: 'clear' });
+    deps.send({ kind: 'step', step: { say: "The screen changed. I'll take another look.", actions: [] } });
     deps.send({ kind: 'status', status: 'working' });
     const request = ++replanGeneration;
     void (async () => {
@@ -875,7 +889,7 @@ export function createGuide(deps: GuideDeps) {
     },
     /** A step from the model, already checked by the validator. */
     push(step: Step): void {
-      if (phase === 'ended') return;
+      if (phase === 'ended' || phase === 'replanning') return;
       queue.push(step);
       pump();
     },
