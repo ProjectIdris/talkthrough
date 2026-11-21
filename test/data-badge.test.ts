@@ -7,7 +7,7 @@ import { stepPlan } from '../src/main/model-plan.ts';
 import { settingsFromRaw } from '../src/main/settings.ts';
 import { TRAY_TIP_MAX, trayTip } from '../src/main/tray-state.ts';
 import type { TrayState } from '../src/main/tray-state.ts';
-import { HudState, shownStatus } from '../src/overlay/hud.ts';
+import { HudState, MORE_DELAY_MS, shownStatus } from '../src/overlay/hud.ts';
 
 /** The badge for a settings file's contents, the way main words it: the plan the models are built from, and what hears and speaks. */
 function badgeFor(raw: Record<string, unknown>, hearing: string[] = ['windows-speech'], voice: VoiceKind = 'system') {
@@ -141,4 +141,13 @@ test('the badge and the wait pill share the status pill: the listening cue keeps
   hud.setStatus('working');
   assert.equal(shownStatus(hud, 1), 'working', 'Thinking takes the pill over once the question is sent');
   assert.equal(hud.view(1).badge, undefined, 'and the line is gone with the listening cue');
+  const waiting = new HudState();
+  waiting.setAwaitingNext(true, 0);
+  assert.equal(shownStatus(waiting, MORE_DELAY_MS), 'more', 'More coming takes the pill between steps');
+  assert.equal(waiting.view(MORE_DELAY_MS).badge, undefined, 'and carries no line');
+});
+
+test('the page puts the badge line on the status pill from the view alone: showHud sets data-badge and the text when there is one, and takes it off when there is not', () => {
+  const src = readFileSync(new URL('../src/overlay/overlay.ts', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(src, /if \(v\.badge\) \{\s*statusEl\.setAttribute\('data-badge', ''\);\s*if \(statusBadge\.textContent !== v\.badge\) statusBadge\.textContent = v\.badge;\s*\} else statusEl\.removeAttribute\('data-badge'\);/);
 });
