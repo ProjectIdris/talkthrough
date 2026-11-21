@@ -7,7 +7,7 @@ import { stepPlan } from '../src/main/model-plan.ts';
 import { settingsFromRaw } from '../src/main/settings.ts';
 import { TRAY_TIP_MAX, trayTip } from '../src/main/tray-state.ts';
 import type { TrayState } from '../src/main/tray-state.ts';
-import { HudState } from '../src/overlay/hud.ts';
+import { HudState, shownStatus } from '../src/overlay/hud.ts';
 
 /** The badge for a settings file's contents, the way main words it: the plan the models are built from, and what hears and speaks. */
 function badgeFor(raw: Record<string, unknown>, hearing: string[] = ['windows-speech'], voice: VoiceKind = 'system') {
@@ -131,4 +131,14 @@ test('the cue shows the whole badge line: it wraps and is never cut with an elli
   assert.ok(rule, 'the badge rule is there');
   assert.ok(!/text-overflow/.test(rule) && !/nowrap/.test(rule), rule);
   assert.match(rule, /white-space: normal/);
+});
+
+test('the badge and the wait pill share the status pill: the listening cue keeps its line, Thinking and More coming carry none', () => {
+  const hud = new HudState();
+  hud.setStatus('listening', 'Screen & question: Claude');
+  assert.equal(shownStatus(hud, 0), 'listening');
+  assert.equal(hud.view(0).badge, 'Screen & question: Claude');
+  hud.setStatus('working');
+  assert.equal(shownStatus(hud, 1), 'working', 'Thinking takes the pill over once the question is sent');
+  assert.equal(hud.view(1).badge, undefined, 'and the line is gone with the listening cue');
 });
