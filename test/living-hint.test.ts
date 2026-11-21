@@ -70,9 +70,23 @@ test('human foot questions activate the sole, ankle, and lower-leg guidance', ()
   const question = 'Show me a human foot.';
   const hint = livingHint(question) ?? '';
   assert.equal(namesLiving(question), true);
-  assert.match(hint, /On a human foot, shape a broad ball and narrow heel/);
-  assert.match(hint, /continuing the sole through the ankle into the lower leg/);
+  assert.match(hint, /On a human foot, continue the sole through the ankle into the lower leg/);
+  assert.match(hint, /a sole is broad at the ball and narrow at the heel/);
+  assert.equal(hint.match(/broad at the ball and narrow at the heel/g)?.length, 1);
 });
+
+test('plural feet activate the living hint', () => {
+  const question = 'Show me human feet.';
+  assert.equal(namesLiving(question), true);
+  assert.match(livingHint(question) ?? '', /living thing from shapes/);
+});
+
+for (const question of ['a foot of snow', 'how long is a foot in cm']) {
+  test(`a foot used as a measure does not activate the hint: ${question}`, () => {
+    assert.equal(namesLiving(question), false);
+    assert.equal(livingHint(question), undefined);
+  });
+}
 
 test('a question that names none is told nothing: no substring matches, and words that mostly mean something else are not in the list', () => {
   for (const q of ['how do gears work', 'what is a planet', 'where is the door handle', 'open the catalogue', 'what is a leaflet', 'my mouse is not working', 'how do I change the body text', 'what is a root directory', 'how does a nut and bolt hold', 'is this a virus', '']) {
