@@ -391,9 +391,11 @@ export function createGuide(deps: GuideDeps) {
             }
             const afterFrame = await safeCapture();
             if (!waitIsCurrent(generation, waiting)) return;
-            const change = beforeFrame && afterFrame ? screenChanged(beforeFrame.grid, afterFrame.grid, waiting.target) : null;
-            // Keep the whole-screen modal threshold, but require a larger local change so ordinary button hover styling
-            // cannot replace the guide. Click verification retains the more sensitive shared threshold.
+            const change = beforeFrame && afterFrame
+              ? screenChanged(beforeFrame.grid, afterFrame.grid, waiting.target, waiting.target)
+              : null;
+            // The awaited control may repaint on hover; ignore only its cells locally. Whole-screen and surrounding
+            // changes still invalidate the target. Click verification retains the more sensitive shared threshold.
             const changed = change !== null && (change.screen.share >= SCREEN_SHARE ||
               (change.local !== null && change.local.blocks >= LOCAL_MIN_BLOCKS && change.local.share >= WAIT_LOCAL_CHANGE_SHARE));
             if (changed) {

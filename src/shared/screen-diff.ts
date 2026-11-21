@@ -56,18 +56,23 @@ export type Change = {
   share: number;
 };
 
-/** How much of an area (a box on the 0..1000 scale, or all of the screen) changed between two grids of the same size. */
-export function measureChange(before: Grid, after: Grid, area?: Box | null): Change {
+/** How much of an area changed; `exclude` omits its cells from the measured area. */
+export function measureChange(before: Grid, after: Grid, area?: Box | null, exclude?: Box | null): Change {
   if (before.cols !== after.cols || before.rows !== after.rows) return { blocks: before.cols * before.rows, total: before.cols * before.rows, share: 1 };
   const { cols, rows } = before;
   const c0 = area ? Math.max(0, Math.floor((area.x / 1000) * cols)) : 0;
   const c1 = area ? Math.min(cols, Math.ceil(((area.x + area.w) / 1000) * cols)) : cols;
   const r0 = area ? Math.max(0, Math.floor((area.y / 1000) * rows)) : 0;
   const r1 = area ? Math.min(rows, Math.ceil(((area.y + area.h) / 1000) * rows)) : rows;
+  const e0 = exclude ? Math.max(0, Math.floor((exclude.x / 1000) * cols)) : cols;
+  const e1 = exclude ? Math.min(cols, Math.ceil(((exclude.x + exclude.w) / 1000) * cols)) : cols;
+  const er0 = exclude ? Math.max(0, Math.floor((exclude.y / 1000) * rows)) : rows;
+  const er1 = exclude ? Math.min(rows, Math.ceil(((exclude.y + exclude.h) / 1000) * rows)) : rows;
   let blocks = 0;
   let total = 0;
   for (let r = r0; r < r1; r++) {
     for (let c = c0; c < c1; c++) {
+      if (exclude && c >= e0 && c < e1 && r >= er0 && r < er1) continue;
       total++;
       if (Math.abs((before.luma[r * cols + c] as number) - (after.luma[r * cols + c] as number)) >= BLOCK_DELTA) blocks++;
     }
@@ -86,12 +91,13 @@ export type ScreenChange = { changed: boolean; local: Change | null; screen: Cha
 
 /**
  * Whether the screen has really changed since `before`. With a target, a change that fills enough of
- * the area around it counts; with or without one, so does a change that fills enough of the whole
- * screen. Small flickers fall under both.
+ * the area around it counts; `localIgnore` can omit a cosmetic patch there while the whole-screen
+ * check still includes it. With or without a target, a large enough whole-screen change counts.
  */
-export function screenChanged(before: Grid, after: Grid, target?: Box | null): ScreenChange {
+export function screenChanged(before: Grid, after: Grid, target?: Box | null, localIgnore?: Box | null): ScreenChange {
   const screen = measureChange(before, after);
-  const local = target ? measureChange(before, after, areaAround(target)) : null;
+  // A hover fill can repaint the target itself. Ignore that local patch, but still count it in the whole-screen check.
+  const local = target ? measureChange(before, after, areaAround(target), localIgnore) : null;
   const near = local !== null && local.share >= LOCAL_SHARE && local.blocks >= LOCAL_MIN_BLOCKS;
   return { changed: near || screen.share >= SCREEN_SHARE, local, screen };
 }
