@@ -55,6 +55,25 @@ test('the hint tells how a palm and its fingers differ from a block and rods: an
   assert.doesNotMatch(hint, /ridge/);
 });
 
+test('paw questions describe a central pad, separate toe beans, species-appropriate claws, and a leg join', () => {
+  for (const q of ['Show me a dog paw.', 'How does a cat paw join its leg?']) {
+    const hint = livingHint(q) ?? '';
+    assert.match(hint, /broad central pad/);
+    assert.match(hint, /separate rounded toe beans/);
+    assert.match(hint, /small pointed claws only where its species has them/);
+    assert.match(hint, /overlap the pad into a distinct wrist or ankle within the leg/);
+    assert.match(hint, /never a blob or slab/);
+  }
+});
+
+test('human foot questions activate the sole, ankle, and lower-leg guidance', () => {
+  const question = 'Show me a human foot.';
+  const hint = livingHint(question) ?? '';
+  assert.equal(namesLiving(question), true);
+  assert.match(hint, /On a human foot, shape a broad ball and narrow heel/);
+  assert.match(hint, /continuing the sole through the ankle into the lower leg/);
+});
+
 test('a question that names none is told nothing: no substring matches, and words that mostly mean something else are not in the list', () => {
   for (const q of ['how do gears work', 'what is a planet', 'where is the door handle', 'open the catalogue', 'what is a leaflet', 'my mouse is not working', 'how do I change the body text', 'what is a root directory', 'how does a nut and bolt hold', 'is this a virus', '']) {
     assert.equal(namesLiving(q), false, q);
