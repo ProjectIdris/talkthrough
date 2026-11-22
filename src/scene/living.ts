@@ -24,7 +24,7 @@ watermelon pumpkin coconut pea bean corn wheat egg yolk bacteria bacterium amoeb
 `.split(/\s+/).filter(Boolean));
 
 /** Living words used of something else: these pairs of words are taken out of the question before it is read. */
-const FIGURES = /\b(?:(?:decision|binary|file|search|syntax|parse|family|directory) trees?|leaf nodes?|(?:other|one) hand|(?:by|at|on) hand|hands? on|second hand|hand tools?|power plants?|(?:a|one) foot of snow|(?:(?:how long is )?(?:a|one) foot in (?:cm|centimeters?|centimetres?|inches?)))\b/g;
+const FIGURES = /\b(?:(?:decision|binary|file|search|syntax|parse|family|directory) trees?|leaf nodes?|(?:other|one) hand|(?:by|at|on) hand|hands? on|second hand|hand tools?|power plants?|\d+(?:\.\d+)? (?:foot|feet)|how many (?:foot|feet)|feet (?:tall|long|deep)|a foot (?:of|in)|in a foot)\b/g;
 /** Words that say the question is about software or a drawing of it, where a tree, a leaf or a heart is a figure or an icon: no hint beside these. */
 const SOFTWARE: ReadonlySet<string> = new Set('app code git command icon logo theme file folder'.split(' '));
 
