@@ -80,6 +80,7 @@ const detailEl = byId<HTMLButtonElement>('detail');
 const cutEl = byId<HTMLButtonElement>('cut');
 const undoEl = byId<HTMLButtonElement>('undo');
 const statusLabel = statusEl.querySelector('.lbl') as HTMLSpanElement;
+const statusBadge = statusEl.querySelector('.badge') as HTMLSpanElement;
 const noticeDot = noticeEl.querySelector('.dot') as HTMLSpanElement;
 const noticeText = byId<HTMLSpanElement>('notice-text');
 const noticeAction = byId<HTMLButtonElement>('notice-action');
@@ -732,6 +733,10 @@ function showHud(frame: Frame): void {
   statusEl.style.display = shown === 'idle' ? 'none' : 'flex';
   const label = shown === 'more' ? MORE_LABEL : shown === 'idle' ? '' : STATUS_LABELS[shown];
   if (label && statusLabel.textContent !== label) statusLabel.textContent = label;
+  if (v.badge) {
+    statusEl.setAttribute('data-badge', '');
+    if (statusBadge.textContent !== v.badge) statusBadge.textContent = v.badge;
+  } else statusEl.removeAttribute('data-badge');
   if (v.offer === null) {
     offerEl.style.display = 'none';
   } else {
@@ -1752,7 +1757,7 @@ function applyScene(message: SceneMessage): void {
         }
       }
       else {
-        hud.setStatus(message.status);
+        hud.setStatus(message.status, message.badge);
         if (message.status === 'listening') fader.pause(performance.now());
         if (message.status === 'waiting' || message.status === 'checking') {
           guiding = true;

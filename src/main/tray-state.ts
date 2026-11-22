@@ -6,6 +6,22 @@ export type TrayState = 'ready' | 'listening' | 'thinking' | 'needs';
 /** The first line of the tray menu for each state. */
 export const TRAY_LINES: Record<TrayState, string> = { ready: 'Talkthrough is ready', listening: 'Listening', thinking: 'Thinking', needs: 'Needs you' };
 
+/** Windows shows at most this many characters of a tray tip. */
+export const TRAY_TIP_MAX = 127;
+
+/** The tray tip: what the app is doing, and under it where a question's data goes. When both do not fit, the name is dropped first and the badge is never cut short unless it alone is too long. */
+export function trayTip(state: TrayState, badge?: string): string {
+  const line = TRAY_LINES[state];
+  if (!badge) return `Talkthrough: ${line}`;
+  for (const first of [`Talkthrough: ${line}`, line]) {
+    const tip = `${first}
+${badge}`;
+    if (tip.length <= TRAY_TIP_MAX) return tip;
+  }
+  return `${line}
+${badge}`.slice(0, TRAY_TIP_MAX - 1) + '…';
+}
+
 /** How long "needs you" shows after a fault, unless something new begins. */
 export const NEEDS_MS = 6000;
 
